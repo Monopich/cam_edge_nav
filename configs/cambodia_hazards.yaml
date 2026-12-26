@@ -1,0 +1,16 @@
+# Unified 7-Class Dataset Config for Urban Cambodia Sidewalk Navigation
+# Used by Ultralytics YOLO training & validation (scripts/train_benchmark.py)
+
+path: ../datasets/cambodia_hazards
+train: images/train
+val: images/val
+test: images/test
+
+names:
+  0: pedestrian          # Walking or standing people on footpath/roadside
+  1: motorbike           # Parked or moving motorcycles, scooters, bicycles blocking walkways
+  2: vehicle             # Tuk-tuks / auto-rickshaws, cars, vans, trucks encroaching street-level paths
+  3: street_obstruction  # Vendor carts, food stalls, plastic chairs/tables, bins, barriers
+  4: pothole             # Potholes, broken pavement craters, uneven surface hazards
+  5: open_drain          # Uncovered storm drains, open manholes, deep curb drop-offs
+  6: pillar_pole         # Concrete walkway pillars, columns, utility/electric poles, tree trunks

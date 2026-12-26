@@ -1,0 +1,14 @@
+.env
+.venv/
+__pycache__/
+*.pyc
+runs/
+datasets/
+data/tts_cache_km/
+data/osm_cache/
+data/uploaded_experiments/
+remote_upload/*.tar.gz
+*.parquet
+*.pt
+*.onnx
+.github/modernize/

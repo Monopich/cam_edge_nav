@@ -1,0 +1,11 @@
+transformers>=4.49.0
+datasets>=3.0.0
+peft>=0.13.0
+accelerate>=1.0.0
+qwen-vl-utils
+sentencepiece
+onnx
+onnxscript
+pillow
+numpy
+huggingface_hub

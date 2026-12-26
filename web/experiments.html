@@ -1,0 +1,403 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cambodia Edge-Nav — Experiment Lab (OSM Safe Router &amp; Khmer OCR)</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --bg: #F4F7F5;
+      --card: #FFFFFF;
+      --border: #CBD5E1;
+      --text: #0F172A;
+      --muted: #64748B;
+      --accent: #1B5E3A;
+      --accent-soft: #EBF5EE;
+      --danger: #B91C1C;
+    }
+    body {
+      font-family: "Inter", "Segoe UI", -apple-system, BlinkMacSystemFont, "Noto Sans Khmer", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+      padding: 24px;
+    }
+    .wrap { max-width: 1120px; margin: 0 auto; }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-bottom: 20px;
+      padding-bottom: 14px;
+      border-bottom: 2px solid var(--accent);
+    }
+    header h1 { font-size: 22px; font-weight: 700; color: var(--accent); }
+    header p { font-size: 13px; color: var(--muted); }
+    .nav-link {
+      text-decoration: none;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--accent);
+      border: 1.25px solid var(--accent);
+      padding: 6px 12px;
+      border-radius: 6px;
+      background: var(--card);
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 20px;
+    }
+    @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+    .card {
+      background: var(--card);
+      border: 1.25px solid var(--border);
+      border-radius: 8px;
+      padding: 18px 20px;
+    }
+    .card h2 {
+      font-size: 16px;
+      font-weight: 700;
+      margin-bottom: 4px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .badge {
+      font-size: 11px;
+      font-weight: 700;
+      padding: 2px 7px;
+      border-radius: 4px;
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+    .desc { font-size: 13px; color: var(--muted); margin-bottom: 14px; }
+    .field { margin-bottom: 12px; }
+    label { display: block; font-size: 12.5px; font-weight: 600; margin-bottom: 4px; }
+    input[type="file"], input[type="number"], input[type="text"], select {
+      width: 100%;
+      padding: 8px 10px;
+      font-size: 13px;
+      border: 1.25px solid var(--border);
+      border-radius: 6px;
+      background: #FFFFFF;
+      color: var(--text);
+    }
+    .row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .check-row { display: flex; align-items: center; gap: 8px; font-size: 13px; margin: 8px 0 12px; }
+    .actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 8px; }
+    button {
+      cursor: pointer;
+      border: none;
+      border-radius: 6px;
+      padding: 9px 15px;
+      font-size: 13.5px;
+      font-weight: 600;
+    }
+    .btn-primary { background: var(--accent); color: #FFFFFF; }
+    .btn-primary:disabled { opacity: 0.6; cursor: wait; }
+    .btn-outline {
+      background: #FFFFFF;
+      color: var(--accent);
+      border: 1.25px solid var(--accent);
+      text-decoration: none;
+      font-size: 12.5px;
+      font-weight: 600;
+      padding: 7px 11px;
+      border-radius: 6px;
+    }
+    .status {
+      margin-top: 12px;
+      font-size: 12.5px;
+      color: var(--muted);
+      min-height: 18px;
+    }
+    .status.err { color: var(--danger); font-weight: 600; }
+    .results {
+      margin-top: 16px;
+      padding-top: 14px;
+      border-top: 1px solid #E2E8F0;
+      display: none;
+    }
+    .results.show { display: block; }
+    .kpis {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+    .kpi {
+      background: var(--accent-soft);
+      border-radius: 6px;
+      padding: 8px 10px;
+    }
+    .kpi .k { font-size: 11px; color: var(--muted); text-transform: uppercase; font-weight: 700; }
+    .kpi .v { font-size: 17px; font-weight: 700; color: var(--accent); }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12.5px;
+      margin-top: 8px;
+    }
+    th, td {
+      text-align: left;
+      padding: 7px 8px;
+      border-bottom: 1px solid #E2E8F0;
+    }
+    th { background: #F8FAFC; font-weight: 700; color: #334155; }
+    tr.highlight td { background: var(--accent-soft); font-weight: 700; color: var(--accent); }
+    .note { font-size: 11.5px; color: var(--muted); margin-top: 8px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div>
+        <h1>Cambodia Edge-Nav — Experiment Lab</h1>
+        <p>Upload datasets to train &amp; test <strong>3.1 Safe Router (OSM Cambodia)</strong> and <strong>3.2 Khmer OCR / Banner Q&amp;A</strong></p>
+      </div>
+      <a class="nav-link" href="/">← Back to Live App</a>
+    </header>
+
+    <div class="grid">
+      <!-- OPTION 4: SAFE ROUTER OSM CAMBODIA -->
+      <section class="card">
+        <h2><span class="badge">3.1 SAFE ROUTER</span> OSM Cambodia &amp; Street-Risk Test</h2>
+        <p class="desc">Upload an Overpass OSM JSON graph (or use cached/live Phnom Penh OSM) and optional Cambodia street hazards CSV/JSON to benchmark Shortest vs. Safe Balanced vs. Max Safe.</p>
+
+        <form id="form-router">
+          <div class="field">
+            <label for="source-mode">OSM Graph Source</label>
+            <select id="source-mode" name="source_mode">
+              <option value="cached_osm">Cached Phnom Penh OSM Graph (Offline, Instant)</option>
+              <option value="upload_osm">Upload Custom Overpass OSM JSON (.json)</option>
+              <option value="live_osm">Fetch Live Cambodia OSM Graph (Overpass API)</option>
+            </select>
+          </div>
+
+          <div class="field" id="wrap-cached">
+            <label for="cached-file">Cached OSM File</label>
+            <select id="cached-file" name="cached_file"></select>
+          </div>
+
+          <div class="field" id="wrap-upload-osm" style="display:none;">
+            <label for="osm-file">Upload Overpass OSM JSON</label>
+            <input type="file" id="osm-file" name="osm_file" accept=".json" />
+          </div>
+
+          <div class="field" id="wrap-live-osm" style="display:none;">
+            <label for="preset">Cambodia Test Zone</label>
+            <select id="preset" name="preset"></select>
+            <label for="custom-bbox" style="margin-top:8px;">Or Custom BBox (south,west,north,east)</label>
+            <input type="text" id="custom-bbox" name="custom_bbox" placeholder="e.g. 11.5640,104.8880,11.5760,104.9080" />
+          </div>
+
+          <div class="row-2">
+            <div class="field">
+              <label for="hazards-file">Custom Street Hazards CSV/JSON (optional)</label>
+              <input type="file" id="hazards-file" name="hazards_file" accept=".csv,.json" />
+            </div>
+            <div class="field">
+              <label for="pairs">OD Route Pairs to Test</label>
+              <input type="number" id="pairs" name="pairs" value="60" min="5" max="200" />
+            </div>
+          </div>
+
+          <div class="actions">
+            <button type="submit" class="btn-primary" id="btn-router">Run Safe Router Test</button>
+            <a class="btn-outline" href="/api/experiments/template/hazards">Download Hazards CSV Template</a>
+          </div>
+          <div class="status" id="status-router"></div>
+        </form>
+
+        <div class="results" id="res-router"></div>
+      </section>
+
+      <!-- OPTION 3: KHMER OCR / BANNER Q&A -->
+      <section class="card">
+        <h2><span class="badge">3.2 KHMER Q&amp;A</span> Khmer OCR Dataset Train &amp; Test</h2>
+        <p class="desc">Upload a Khmer/EN banner dataset (<code>.csv</code>, <code>.jsonl</code>, or <code>.zip</code> with images + <code>labels.csv</code>). Splits into Train/Test, trains the Khmer grounding lexicon, and evaluates Character Error Rate (CER).</p>
+
+        <form id="form-ocr">
+          <div class="field">
+            <label for="ocr-file">Upload Dataset (.csv, .jsonl, or .zip)</label>
+            <input type="file" id="ocr-file" name="dataset_file" accept=".csv,.jsonl,.zip" />
+          </div>
+
+          <div class="row-2">
+            <div class="field">
+              <label for="train-ratio">Train Split Ratio (0.5 – 0.9)</label>
+              <input type="number" id="train-ratio" name="train_ratio" value="0.8" step="0.05" min="0.5" max="0.9" />
+            </div>
+            <div class="field">
+              <label>Current Active Lexicon</label>
+              <div id="lex-info" style="padding:8px 0; font-size:12.5px; color:#475569;">Loading…</div>
+            </div>
+          </div>
+
+          <label class="check-row">
+            <input type="checkbox" id="save-lexicon" name="save_lexicon" checked />
+            Save trained lexicon to <code>data/khmer_ocr_lexicon.json</code> for live Q&amp;A
+          </label>
+          <label class="check-row">
+            <input type="checkbox" id="use-sample" name="use_sample" />
+            Use built-in Cambodia Khmer banner sample (no upload needed)
+          </label>
+
+          <div class="actions">
+            <button type="submit" class="btn-primary" id="btn-ocr">Train &amp; Test Khmer OCR</button>
+            <a class="btn-outline" href="/api/experiments/template/khmer_ocr">Download Khmer OCR CSV Template</a>
+          </div>
+          <div class="status" id="status-ocr"></div>
+        </form>
+
+        <div class="results" id="res-ocr"></div>
+      </section>
+    </div>
+  </div>
+
+  <script>
+    const sourceMode = document.getElementById("source-mode");
+    const wrapCached = document.getElementById("wrap-cached");
+    const wrapUpload = document.getElementById("wrap-upload-osm");
+    const wrapLive = document.getElementById("wrap-live-osm");
+
+    function toggleOsmFields() {
+      const m = sourceMode.value;
+      wrapCached.style.display = m === "cached_osm" ? "block" : "none";
+      wrapUpload.style.display = m === "upload_osm" ? "block" : "none";
+      wrapLive.style.display = m === "live_osm" ? "block" : "none";
+    }
+    sourceMode.addEventListener("change", toggleOsmFields);
+
+    async function loadStatus() {
+      const r = await fetch("/api/experiments/status");
+      const data = await r.json();
+      const cachedSel = document.getElementById("cached-file");
+      cachedSel.innerHTML = "";
+      (data.cached_osm_files || []).forEach(f => {
+        const opt = document.createElement("option");
+        opt.value = f.name;
+        opt.textContent = `${f.name} (${f.size_kb} KB)`;
+        cachedSel.appendChild(opt);
+      });
+      if (!data.cached_osm_files || !data.cached_osm_files.length) {
+        sourceMode.value = "live_osm";
+        toggleOsmFields();
+      }
+      const presetSel = document.getElementById("preset");
+      presetSel.innerHTML = "";
+      Object.entries(data.osm_presets || {}).forEach(([k, v]) => {
+        const opt = document.createElement("option");
+        opt.value = k;
+        opt.textContent = v.label;
+        presetSel.appendChild(opt);
+      });
+      document.getElementById("lex-info").textContent =
+        `${data.lexicon.unique_phrases} phrases (${data.lexicon.source})`;
+    }
+    loadStatus();
+
+    document.getElementById("form-router").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const btn = document.getElementById("btn-router");
+      const st = document.getElementById("status-router");
+      const out = document.getElementById("res-router");
+      btn.disabled = true;
+      st.className = "status";
+      st.textContent = "Running Safe Router benchmark on OSM graph…";
+      out.className = "results";
+
+      try {
+        const fd = new FormData(e.target);
+        const r = await fetch("/api/experiments/safe-router/run", { method: "POST", body: fd });
+        const d = await r.json();
+        if (!r.ok || !d.ok) throw new Error(d.detail || "Benchmark failed");
+
+        const rc = d.routing_comparison;
+        const cl = d.closed_loop_camera_rerouting;
+        out.innerHTML = `
+          <div class="kpis">
+            <div class="kpi"><div class="k">OSM Graph</div><div class="v">${d.graph_nodes} nodes</div></div>
+            <div class="kpi"><div class="k">Safe Risk Cut</div><div class="v">${rc.balanced.total_high_risk_reduction_pct}%</div></div>
+            <div class="kpi"><div class="k">Detour / Solve</div><div class="v">+${rc.balanced.avg_detour_overhead_pct}% · ${rc.balanced.avg_solve_ms}ms</div></div>
+          </div>
+          <table>
+            <thead><tr><th>Mode</th><th>Detour</th><th>Risk Exposure</th><th>Risk Reduction</th><th>Solve</th></tr></thead>
+            <tbody>
+              <tr><td>Shortest</td><td>${rc.shortest.avg_detour_overhead_pct}%</td><td>${rc.shortest.avg_high_risk_exposure_m} m</td><td>${rc.shortest.total_high_risk_reduction_pct}%</td><td>${rc.shortest.avg_solve_ms} ms</td></tr>
+              <tr class="highlight"><td>Safe Balanced (≤+30%)</td><td>+${rc.balanced.avg_detour_overhead_pct}%</td><td>${rc.balanced.avg_high_risk_exposure_m} m</td><td>${rc.balanced.total_high_risk_reduction_pct}%</td><td>${rc.balanced.avg_solve_ms} ms</td></tr>
+              <tr><td>Max Safe (≤+60%)</td><td>+${rc.safest.avg_detour_overhead_pct}%</td><td>${rc.safest.avg_high_risk_exposure_m} m</td><td>${rc.safest.total_high_risk_reduction_pct}%</td><td>${rc.safest.avg_solve_ms} ms</td></tr>
+            </tbody>
+          </table>
+          <p class="note">
+            Graph: <strong>${d.evaluation_context.graph_source}</strong> (${d.graph_directed_edges} directed edges) ·
+            Uploaded hazards: <strong>${d.custom_hazards_loaded}</strong> ·
+            Transient suppression: <strong>${cl.false_reroute_suppression_pct}%</strong> ·
+            Loop-free detour: <strong>${cl.loop_free_detour_success_pct}%</strong>
+          </p>`;
+        out.className = "results show";
+        st.textContent = "Done. Saved to runs/safe_router_experiment_report.json";
+      } catch (err) {
+        st.className = "status err";
+        st.textContent = err.message;
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    document.getElementById("form-ocr").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const btn = document.getElementById("btn-ocr");
+      const st = document.getElementById("status-ocr");
+      const out = document.getElementById("res-ocr");
+      btn.disabled = true;
+      st.className = "status";
+      st.textContent = "Splitting dataset, training Khmer lexicon, and evaluating test CER…";
+      out.className = "results";
+
+      try {
+        const fd = new FormData(e.target);
+        fd.set("save_lexicon", document.getElementById("save-lexicon").checked ? "true" : "false");
+        fd.set("use_sample", document.getElementById("use-sample").checked ? "true" : "false");
+        const r = await fetch("/api/experiments/khmer-ocr/run", { method: "POST", body: fd });
+        const d = await r.json();
+        if (!r.ok || !d.ok) throw new Error(d.detail || "Evaluation failed");
+
+        const ds = d.dataset_summary;
+        const m = d.metrics;
+        const rows = (d.samples || []).slice(0, 6).map(s =>
+          `<tr><td>${s.reference}</td><td>${s.raw_ocr}</td><td>${s.grounded_output}</td><td>${s.raw_cer} → <strong>${s.grounded_cer}</strong></td></tr>`
+        ).join("");
+        out.innerHTML = `
+          <div class="kpis">
+            <div class="kpi"><div class="k">Train / Test</div><div class="v">${ds.train_records} / ${ds.test_records}</div></div>
+            <div class="kpi"><div class="k">CER (Raw → Grounded)</div><div class="v">${m.raw_avg_cer} → ${m.grounded_avg_cer}</div></div>
+            <div class="kpi"><div class="k">Exact Match</div><div class="v">${m.grounded_exact_match_pct}%</div></div>
+          </div>
+          <table>
+            <thead><tr><th>Reference</th><th>Raw OCR</th><th>Grounded</th><th>CER</th></tr></thead>
+            <tbody>${rows}</tbody>
+          </table>
+          <p class="note">
+            Mode: <strong>${d.evaluation_mode}</strong> ·
+            CER reduction: <strong>${m.cer_reduction_pct}%</strong> ·
+            Top-5 recall: <strong>${m.top5_retrieval_recall_pct}%</strong> ·
+            Lexicon size: <strong>${ds.lexicon_unique_phrases} phrases</strong>
+          </p>`;
+        out.className = "results show";
+        st.textContent = "Done. Saved to runs/khmer_ocr_experiment_report.json";
+        loadStatus();
+      } catch (err) {
+        st.className = "status err";
+        st.textContent = err.message;
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>

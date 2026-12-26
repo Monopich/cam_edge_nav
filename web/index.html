@@ -1,0 +1,349 @@
+<!DOCTYPE html>
+<html lang="km">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Cambodia Edge-Nav · AR Live Navigation &amp; Camera-GPS Safe Routing</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
+  <link rel="stylesheet" href="/static/styles.css?v=22" />
+</head>
+<body>
+  <a class="skip-link" href="#mainContent">រំលងទៅការនាំផ្លូវ · Skip to navigation</a>
+  <header class="topbar">
+    <div class="brand">
+      <span class="dot" id="srvDot"></span>
+      <div>
+        <h1>Cambodia Edge-Nav</h1>
+        <p class="runtime-info" id="srvInfo">Connecting to local Edge-AI runtime...</p>
+      </div>
+    </div>
+    <div class="display-options" aria-label="ការបង្ហាញ · Display preferences">
+      <button id="btnLargeText" class="btn" aria-pressed="false">អក្សរធំ · Larger text</button>
+    </div>
+  </header>
+
+  <main class="grid" id="mainContent" tabindex="-1">
+    <section class="walking-controls panel blind-first-hero" aria-labelledby="walkTitle">
+      <div class="walk-intro">
+        <h2 id="walkTitle">ចុចឱ្យជាប់ ដើម្បីនិយាយ · <span lang="en">Hold to speak</span></h2>
+        <p id="walkHelp">និយាយឈ្មោះកន្លែង · និយាយ «បាទ / ទេ» ឬ «Yes / No» ដើម្បីបញ្ជាក់ · ឬសួរ «មានអ្វីខាងមុខ?»</p>
+      </div>
+      <button id="btnMic" class="btn voice-btn hold-speak-btn" aria-pressed="false" aria-keyshortcuts="Alt+M" aria-describedby="walkHelp">
+        <span class="hold-mic-icon" aria-hidden="true">🎤</span>
+        <span id="holdMicTitle" class="hold-mic-title">ចុចឱ្យជាប់ ដើម្បីនិយាយ · HOLD TO SPEAK</span>
+        <span id="holdMicSub" class="hold-mic-sub">ឈ្មោះកន្លែង · បាទ / ទេ · Yes / No · សួរសំណួរ</span>
+      </button>
+      <div id="navConfirmCard" class="confirm-alert-card" role="alertdialog" aria-labelledby="confirmTitle" hidden>
+        <strong id="confirmTitle" class="confirm-title">📍 រកឃើញទីតាំង</strong>
+        <p id="confirmPrompt" class="confirm-prompt">តើអ្នកចង់ទៅទីនេះទេ? និយាយ «បាទ / ទេ» ឬ «Yes / No»</p>
+        <div class="confirm-actions">
+          <button id="btnConfirmYes" class="btn confirm-yes" type="button">✓ បាទ / Yes</button>
+          <button id="btnConfirmNo" class="btn confirm-no" type="button">✕ ទេ / No</button>
+        </div>
+      </div>
+      <div id="navHeard" class="nav-heard hero-heard" role="status" aria-atomic="true"></div>
+      <div class="secondary-walk-controls">
+        <button id="btnStart" class="btn primary"><span aria-hidden="true">◉</span> កាមេរ៉ា · Camera</button>
+        <button id="btnRepeatGuidance" class="btn"><span aria-hidden="true">↻</span> ស្តាប់ម្តងទៀត · Repeat</button>
+        <button id="btnStopAll" class="btn danger"><span aria-hidden="true">■</span> ឈប់ · Stop</button>
+      </div>
+      <p id="guidanceAnnouncement" class="sr-only" role="status" aria-atomic="true"></p>
+      <p id="accessStatus" class="access-status" role="status" aria-atomic="true">មិនទាន់ចាប់ផ្តើម · Camera off</p>
+    </section>
+    <div class="telemetry">
+      <div class="panel action-panel">
+        <div id="actionBadge" class="action-badge idle">មិនទាន់ចាប់ផ្តើម · Camera off</div>
+        <div id="escapeBanner" class="escape-banner" hidden></div>
+        <p id="spokenText" class="spoken-line">ចុចឱ្យជាប់ 🎤 ដើម្បីនិយាយគោលដៅ ឬបើកកាមេរ៉ា។ · Hold 🎤 to speak your destination.</p>
+        <div class="cues-row">
+          <div class="cue-pill" id="earCue">🎧 Taps: None</div>
+          <div class="cue-pill" id="hapticCue">📳 Haptic: None</div>
+        </div>
+      </div>
+
+      <div id="navStatus" class="panel nav-status" hidden>
+        <div id="navDest" class="nav-dest"></div>
+        <div id="navSafetySummary" class="nav-safety-pill" hidden></div>
+        <div class="nav-next">
+          <span id="navTurnIcon" class="nav-icon">⬆</span>
+          <div>
+            <strong id="navNextText">--</strong>
+            <small id="navRemain">--</small>
+          </div>
+        </div>
+        <div id="navSteerPill" class="nav-steer-pill" hidden>✓ ត្រង់ទិសដៅ</div>
+        <div id="indoorExitBanner" class="indoor-exit-banner" role="status" aria-live="polite" hidden>
+          <div class="indoor-exit-copy">
+            <strong id="indoorExitTitle">🏢 អ្នកនៅក្នុងអគារ — ចុះទៅជាន់ផ្ទាល់ដីសិន</strong>
+            <p id="indoorExitDesc">សូមដើរតាមជណ្តើរ ឬជណ្តើរយន្តចុះទៅជាន់ផ្ទាល់ដី ហើយចេញទៅក្រៅផ្លូវ។</p>
+          </div>
+          <button id="btnReachedStreet" class="btn primary tiny" type="button">🚪 ដល់ផ្លូវក្រៅហើយ · I'm on the street</button>
+        </div>
+        <section id="mapNavScreen" class="map-nav-screen" aria-label="ការនាំផ្លូវ · Walking navigation" hidden>
+          <div id="mapNavHeading" class="map-nav-heading">
+            <div class="map-nav-turn-card">
+              <span id="mapNavTurn" class="map-nav-turn" aria-hidden="true">↑</span>
+              <div class="map-nav-turn-copy">
+                <p id="mapNavDistance" class="map-nav-distance"></p>
+                <h2 id="mapNavInstruction" tabindex="-1">Follow the highlighted route</h2>
+                <p id="mapNavDestination" class="map-nav-destination"></p>
+              </div>
+            </div>
+            <div class="map-nav-subline">
+              <div id="mapNavThen" class="map-nav-then" hidden><span id="mapNavThenLabel">Then</span> <span id="mapNavThenTurn" aria-hidden="true">↱</span></div>
+              <span id="mapNavModeLabel" class="map-nav-mode-label">Walking</span>
+            </div>
+            <p id="mapNavNotice" class="map-nav-notice" role="status" aria-atomic="true" hidden></p>
+            <p id="mapNavObstacle" class="map-nav-obstacle" role="alert" hidden></p>
+          </div>
+          <div class="map-nav-tools" role="group" aria-label="Map controls">
+            <button id="btnMapRecenter" class="map-nav-tool" aria-label="ត្រឡប់ទៅទីតាំងខ្ញុំ · Recenter on my location" title="Recenter" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 5 9-5-2-5 2z" fill="#e33b32" stroke="none"/><path d="m12 21 5-9-5 2-5-2z" fill="#bbc1c4" stroke="none"/></svg></button>
+            <button id="btnMapOverview" class="map-nav-tool" aria-label="មើលផ្លូវទាំងមូល · Show whole route" title="Route overview"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5M3 3l6 6m12-6-6 6M3 21l6-6m12 6-6-6"/></svg></button>
+            <button id="btnMapVoice" class="map-nav-tool" aria-label="បិទសំឡេងនាំផ្លូវ · Mute navigation voice" title="Navigation voice; obstacle alerts stay on" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 4 6 8H3v8h3l5 4zM15 8a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14"/><path class="map-nav-mute-slash" d="m3 3 18 18"/></svg></button>
+            <button id="btnMapLayers" class="map-nav-tool" aria-label="ប្ដូរទៅផែនទីផ្លូវ · Switch to street map" title="Satellite / street map" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 10 5-10 5L2 8zm-9 9 9 5 9-5M3 16l9 5 9-5"/></svg></button>
+            <button id="btnMapRepeat" class="map-nav-tool" aria-label="ស្ដាប់ការណែនាំម្ដងទៀត · Repeat instruction" title="Repeat instruction"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9a8 8 0 1 1 0 7M4 3v6h6"/></svg></button>
+          </div>
+          <footer class="map-nav-arrival">
+            <span class="map-nav-sheet-handle" aria-hidden="true"></span>
+            <button id="btnMapDashboard" class="map-nav-dashboard" aria-label="ត្រឡប់ទៅការកំណត់ · Back to navigation controls" title="Back to controls"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m10 5-7 7 7 7M3 12h18"/></svg></button>
+            <div class="map-nav-arrival-copy"><strong id="mapNavEta">—</strong><p id="mapNavArrivalDetails"></p><button id="btnSplitDestination" class="map-nav-choose-destination" hidden>Choose destination</button></div>
+            <button id="btnMapExit" class="map-nav-exit">Exit</button>
+          </footer>
+        </section>
+        <div id="arBottomSheet" class="ar-bottom-sheet">
+          <button id="btnArStopNav" class="ar-sheet-btn" aria-label="ឈប់នាំផ្លូវ · Stop navigation">✕</button>
+          <div class="ar-sheet-main">
+            <strong id="arSheetHeadline">Ready · Select Destination</strong>
+            <span id="arSheetSub">Camera–GPS Safe Route Optimizer</span>
+          </div>
+          <button id="btnArDetour" class="ar-sheet-btn detour" aria-label="ស្នើផ្លូវវាង · Request a detour">🚧</button>
+        </div>
+        <div class="nav-actions">
+          <button id="btnResumeMap" class="btn tiny primary">ផែនទី · Map</button>
+          <button id="btnNavRepeat" class="btn tiny">🔁 ម្តងទៀត</button>
+          <button id="btnNavStop" class="btn tiny danger">⏹ ឈប់</button>
+        </div>
+      </div>
+
+      <ul id="navResults" class="nav-results" aria-label="ទីតាំងដែលរកឃើញ · Destination results"></ul>
+
+      <section class="panel qa-panel" aria-labelledby="qaTitle">
+        <div class="qa-header">
+          <h2 id="qaTitle">💬 សួរសំណួរ និងអានបដា/ឡូហ្គោខ្មែរ · <span lang="en">Scene Q&amp;A &amp; Khmer Banner</span></h2>
+          <p class="qa-sub">អានបដាហាង ឡូហ្គោធនាគារ/កាហ្វេ ឬសួរអំពីឧបសគ្គ និងសុវត្ថិភាពផ្លូវ</p>
+        </div>
+        <div class="qa-primary-actions">
+          <button id="btnReadSign" class="btn primary qa-scan-btn" type="button">📷 អានបដា / ឡូហ្គោខ្មែរ · Read Khmer Banner</button>
+          <label class="file-btn qa-photo-btn">🖼 រូបបដា · Banner photo <input type="file" id="bannerPhotoInput" accept="image/*" /></label>
+        </div>
+        <div id="qaQuickChips" class="qa-quick-chips" role="group" aria-label="សំណួររហ័ស · Quick Q&amp;A">
+          <button class="btn tiny qa-chip" type="button" data-qa="អានបដា ឬឡូហ្គោនៅខាងមុខ">🏷 បដា / ឡូហ្គោអ្វី?</button>
+          <button class="btn tiny qa-chip" type="button" data-qa="មានអ្វីនៅខាងមុខ?">👀 មានអ្វីខាងមុខ?</button>
+          <button class="btn tiny qa-chip" type="button" data-qa="ផ្លូវនេះសុវត្ថិភាពទេ?">🛡 ផ្លូវសុវត្ថិភាពទេ?</button>
+          <button class="btn tiny qa-chip" type="button" data-qa="នៅសល់ប៉ុន្មានម៉ែត្រ?">📍 នៅសល់ប៉ុន្មាន?</button>
+        </div>
+        <div class="qa-input-row">
+          <label for="qaInput" class="sr-only">សួរសំណួរជាភាសាខ្មែរ ឬអង់គ្លេស · Ask a question in Khmer or English</label>
+          <input id="qaInput" type="text" placeholder="សួរជាខ្មែរ ឬ English... ឧ. បដានេះសរសេរថាអ្វី? / What logo is this?" />
+          <button id="btnQaAsk" class="btn tiny primary" type="button">សួរ · Ask</button>
+        </div>
+        <div id="qaAnswer" class="qa-answer" role="status" aria-live="polite" hidden></div>
+      </section>
+
+      <details class="panel supervisor-drawer">
+        <summary>⚙ ការកំណត់ និងការសាកល្បង · Settings &amp; Supervisor Tools</summary>
+        <div class="drawer-body">
+          <div id="navProvider" class="nav-provider">Maps: ...</div>
+          <div class="nav-search" role="search" aria-label="ស្វែងរកទីតាំង · Destination search">
+            <label for="navQuery">វាយឈ្មោះកន្លែង · Type a destination</label>
+            <div class="nav-search-row">
+              <input id="navQuery" type="text" placeholder="e.g. ផ្សារធំថ្មី, RUPP, IFL" />
+              <button id="btnClearSearch" class="btn tiny" type="button" aria-label="សម្អាត · Clear search">✕</button>
+              <button id="btnNavSearch" class="btn tiny primary" type="button">ស្វែងរក</button>
+            </div>
+          </div>
+          <div id="quickDestChips" class="quick-dest-chips" aria-label="ទីតាំងរហ័ស · Quick destinations"></div>
+          <div class="nav-mode-row">
+            <label for="routeMode">របៀបផ្លូវ:</label>
+            <select id="routeMode">
+              <option value="balanced" selected>🛡 Safe Balanced (≤ +30%)</option>
+              <option value="safest">🟢 Max Safe Route</option>
+              <option value="shortest">🔴 Shortest Baseline</option>
+            </select>
+            <button id="btnClearHazards" class="btn tiny">🧹 0 ឧបសគ្គ</button>
+          </div>
+          <div class="floor-row">
+            <label for="buildingFloor">🏢 ជាន់អគារ · Floor:</label>
+            <select id="buildingFloor">
+              <option value="0" selected>🛣 Street / Ground</option>
+              <option value="2">🏢 2nd Floor</option>
+              <option value="3">🏢 3rd Floor+</option>
+            </select>
+          </div>
+          <div class="sim-walk-row">
+            <button id="btnStartSimWalk" class="btn tiny primary" type="button" hidden>▶ Simulate walk</button>
+            <button id="btnSimPause" class="btn tiny" type="button">⏸ Pause</button>
+            <button id="btnReroute" class="btn tiny secondary" type="button">🚧 Camera→GPS Detour</button>
+          </div>
+          <div class="nav-loc">
+            <span id="gpsInfo">📍 GPS: កំពុងរក...</span>
+            <button id="btnSetLoc" class="btn tiny">📍 Set GPS</button>
+            <button id="btnRuppPreset" class="btn tiny">🎓 RUPP</button>
+            <label class="toggle"><input type="checkbox" id="simWalk" /><span>Simulate walk</span></label>
+            <label for="simSpeed">Speed</label>
+            <select id="simSpeed">
+              <option value="1">1x</option>
+              <option value="3" selected>3x</option>
+              <option value="8">8x</option>
+            </select>
+          </div>
+          <div class="controls-bar voice-preferences">
+            <label>សំឡេង
+              <select id="voiceSelect">
+                <option value="km|km-KH-SreymomNeural" selected>ខ្មែរ (Sreymom)</option>
+                <option value="km|km-KH-PisethNeural">ខ្មែរ (Piseth)</option>
+                <option value="en|en-US-AriaNeural">English</option>
+              </select>
+            </label>
+            <label>របៀបនិយាយ
+              <select id="voiceStyle">
+                <option value="short" selected>ខ្លីរហ័ស (Short)</option>
+                <option value="full">ប្រយោគពេញ (Full)</option>
+              </select>
+            </label>
+          </div>
+          <div class="audio-toggles">
+            <label class="toggle"><input type="checkbox" id="tapsOn" checked /><span>Ear Taps</span></label>
+            <label class="toggle"><input type="checkbox" id="voiceOn" checked /><span>សំឡេងខ្មែរ (TTS)</span></label>
+            <button id="btnTestKm" class="btn tiny">🔊 Test Voice</button>
+            <button id="btnTestTaps" class="btn tiny">🎧 Test L/R</button>
+            <button id="btnReset" class="btn tiny">Reset</button>
+          </div>
+          <div class="busy-header">
+            <span id="busyLevel">Waiting for camera</span>
+            <strong id="busyScore">0.00</strong>
+          </div>
+          <div class="meter-bg"><div id="busyFill" class="meter-fill" style="width: 0%"></div></div>
+          <div class="side-clear">
+            <span>L: <strong id="clrLeft">--</strong></span>
+            <span>C: <strong id="clrAhead">--</strong></span>
+            <span>R: <strong id="clrRight">--</strong></span>
+          </div>
+          <div class="stats-grid">
+            <div class="stat"><span class="k">YOLO / Depth</span><strong id="stMs">-- ms</strong></div>
+            <div class="stat"><span class="k">Ped Spam Blocked</span><strong id="stPedSup">0</strong></div>
+            <div class="stat"><span class="k">Raw Det Frames</span><strong id="stRaw">0</strong></div>
+            <div class="stat"><span class="k">Spoken Alerts</span><strong id="stSpoken">0</strong></div>
+            <div class="stat"><span class="k">Cam→GPS Detours</span><strong id="stReroutes">0</strong></div>
+            <div class="stat"><span class="k">Alert Reduction</span><strong id="stRed">0.0%</strong></div>
+          </div>
+          <p id="evaluationStatus">No session measurements yet.</p>
+          <button id="btnExportEvaluation" class="btn tiny">Download session measurements</button>
+          <ul id="alertLog" class="compact-log"></ul>
+        </div>
+      </details>
+    </div>
+    <section class="viewport-card" aria-label="កាមេរ៉ា · Camera preview">
+      <h2 class="preview-title">កាមេរ៉ា · Camera preview</h2>
+      <div id="cameraView" class="video-wrap">
+        <video id="video" class="mirrored" playsinline muted></video>
+        <canvas id="overlay" aria-hidden="true"></canvas>
+        <div id="splitCameraPlaceholder" class="split-camera-placeholder">
+          <strong>កាមេរ៉ាផ្ទាល់ + AR · Live camera + AR</strong>
+          <span id="splitCameraHelp">Allow camera access to see your surroundings with AR guidance.</span>
+        </div>
+        <div class="split-camera-controls">
+          <span id="splitCameraStatus" class="split-camera-status" role="status">Camera off</span>
+          <button id="btnSplitCamera" class="split-camera-button">Start camera</button>
+          <button id="btnSplitAi" class="split-camera-button" aria-pressed="true" title="Toggle obstacle detection without restarting the camera">AI on</button>
+          <button id="btnSplitFlip" class="split-camera-button" aria-label="ប្ដូរកាមេរ៉ា · Switch camera" title="Switch camera">↺</button>
+          <button id="btnSplitStopAll" class="split-camera-button stop-all">Stop all</button>
+        </div>
+        <!-- AMAP-style AR Live Navigation Floating Chrome -->
+        <div class="ar-hud-top">
+          <div class="ar-live-badge"><span class="ar-pill-icon">AR</span> Live navigation</div>
+          <div class="ar-top-right">
+            <span id="arSafetyChip" class="ar-safety-chip" hidden>🛡 Safe Route</span>
+            <button id="btnArClose" class="ar-icon-btn" aria-label="ចាកចេញពីទិដ្ឋភាព AR · Exit AR view">✕</button>
+          </div>
+        </div>
+        <button id="btnArExpand" class="ar-expand-btn" aria-label="ពង្រីក ឬបង្រួមកាមេរ៉ា · Expand or shrink camera">⤢</button>
+        <div id="liveArTelemetryPill" class="live-ar-telemetry">LIVE AR CAMERA · Ready</div>
+        <div id="liveTtsPill" class="live-tts-pill" hidden></div>
+        <div id="modelProgressWrap" class="model-progress" role="status" aria-live="polite" hidden>
+          <span id="modelProgressLabel">Loading AI model…</span>
+          <div class="model-progress-track"><div id="modelProgressFill" class="model-progress-fill" style="width: 0%"></div></div>
+        </div>
+        <div id="emptyHint" class="empty-hint">
+          ចុច <strong>ចាប់ផ្តើមកាមេរ៉ា · Start camera</strong> ខាងលើ ដើម្បីបង្ហាញកាមេរ៉ាផ្ទាល់ និងឧបសគ្គ ព្រមទាំងផែនទីផ្កាយរណបនៅខាងក្រោម។
+        </div>
+      </div>
+      <div id="viewportMapWrap" class="viewport-map-wrap">
+        <div id="leafletMap" class="leaflet-map"></div>
+        <canvas id="navMap" height="220" style="display:none" aria-label="ផែនទីផ្លូវ · Route map; use the written guidance above"></canvas>
+        <div id="inlineRouteBadge" class="inline-route-badge" hidden></div>
+        <div class="inline-map-controls" role="group" aria-label="ការបញ្ជាផែនទី · Map controls">
+          <button id="btnInlineFitRoute" class="inline-map-style-btn" type="button" title="មើលផ្លូវទាំងមូល · Show full route" hidden>🗺 ផ្លូវទាំងមូល</button>
+          <button id="btnInlineMyLoc" class="inline-map-style-btn" type="button" title="ទីតាំងរបស់ខ្ញុំ · Center on my location">◎ ទីតាំងខ្ញុំ</button>
+          <button id="btnInlineMapStyle" class="inline-map-style-btn" type="button" title="ប្ដូរផែនទីផ្លូវ / ផ្កាយរណប · Toggle street / satellite map">🗺 Street</button>
+        </div>
+        <div id="floatingMapLegend" class="floating-map-legend" aria-label="Map legend">
+          <div class="fl-row"><span class="fl-line shortest"></span><span>Shortest (High Risk)</span></div>
+          <div class="fl-row"><span class="fl-line safe"></span><span id="legendSafeLabel">Safe Balanced</span></div>
+          <div class="fl-row" id="legendHazardRow" hidden><span class="fl-x">✕</span><span>Geo-tagged Blockage</span></div>
+        </div>
+      </div>
+
+      <details class="camera-options"><summary>កាមេរ៉ា និងការកំណត់ · Camera settings</summary>
+      <div class="controls-bar">
+        <button id="btnFlipCam" class="btn secondary">ប្ដូរកាមេរ៉ា · Switch camera</button>
+        <button id="btnStop" class="btn danger" disabled>បិទកាមេរ៉ា · Stop camera</button>
+        <button id="btnArMode" class="btn ar-toggle-btn" aria-pressed="false">ទិដ្ឋភាព AR · AR view</button>
+        <label class="file-btn">វីដេអូសាកល្បង · Test video <input type="file" id="videoFile" accept="video/*" /></label>
+        <label>
+          Camera
+          <select id="cameraSelect">
+            <option value="">Default Webcam</option>
+          </select>
+        </label>
+        <label class="toggle">
+          <input type="checkbox" id="arCarpetOn" checked />
+          <span>🟦 3D AR Path</span>
+        </label>
+        <label class="toggle">
+          <input type="checkbox" id="obstacleAiOn" checked />
+          <span>ការរកឧបសគ្គ · Obstacle AI</span>
+        </label>
+        <label class="toggle">
+          <input type="checkbox" id="depthPillars" checked />
+          <span>Depth សសរ/ជញ្ជាំង</span>
+        </label>
+        <label class="toggle">
+          <input type="checkbox" id="smartPed" checked />
+          <span>កាត់បន្ថយសំឡេងរំខានមនុស្សដើរ (TTC)</span>
+        </label>
+        <label class="toggle">
+          <input type="checkbox" id="mirrorCam" />
+          <span>Mirror Webcam</span>
+        </label>
+        <label class="toggle">
+          <input type="checkbox" id="deskMode" />
+          <span>Desk demo objects</span>
+        </label>
+      </div>
+      </details>
+    </section>
+
+  </main>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+  <script src="/static/runtime_profile.js?v=2"></script>
+  <script src="/static/ar_view.js?v=15"></script>
+  <script src="/static/app.js?v=18"></script>
+  <script src="/static/map_navigation.js?v=4"></script>
+  <script src="/static/nav.js?v=24"></script>
+  <script src="/static/accessibility.js?v=6"></script>
+  <script src="/static/evaluation.js?v=1"></script>
+  <script src="/static/qa.js?v=3"></script>
+</body>
+</html>
