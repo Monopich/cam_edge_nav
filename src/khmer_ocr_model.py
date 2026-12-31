@@ -13,7 +13,10 @@ Key design choices for Khmer script:
 """
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass
+import json
+import math
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -50,6 +53,83 @@ def compute_wer(prediction: str, reference: str) -> float:
             curr.append(min(curr[j - 1] + 1, prev[j] + 1, prev[j - 1] + cost))
         prev = curr
     return round(prev[-1] / float(len(ref_words)), 4)
+
+
+class KhmerCharNGramLM:
+    """Fast pure-Python character n-gram Language Model (Stupid Backoff) for CTC Beam Search.
+
+    Zero external dependencies (no KenLM/pyctcdecode required). Trained on Khmer
+    corpus labels (e.g., 62k printed + KhmerST train labels) to fix 1-2 character
+    diacritic/consonant errors during CTC prefix beam search.
+    """
+
+    def __init__(self, order: int = 4, backoff: float = 0.4) -> None:
+        self.order = max(2, int(order))
+        self.backoff_log = math.log(max(1e-6, float(backoff)))
+        self.log_probs: dict[str, float] = {}
+        self.unk_log_prob: float = -10.0
+
+    def fit(self, texts: Iterable[str], min_count: int = 2) -> "KhmerCharNGramLM":
+        ngram_counts: list[Counter[str]] = [Counter() for _ in range(self.order)]
+        total_chars = 0
+        for raw in texts:
+            s = normalize_khmer_text(raw)
+            if not s:
+                continue
+            padded = ("^" * (self.order - 1)) + s + "$"
+            total_chars += len(s) + 1
+            for i in range(self.order - 1, len(padded)):
+                for n in range(1, self.order + 1):
+                    ngram_counts[n - 1][padded[i - n + 1 : i + 1]] += 1
+
+        self.log_probs.clear()
+        vocab_unigrams = max(1, len(ngram_counts[0]))
+        denom_1 = float(total_chars + vocab_unigrams)
+        for ch, cnt in ngram_counts[0].items():
+            self.log_probs[ch] = math.log((cnt + 1.0) / denom_1)
+        self.unk_log_prob = math.log(1.0 / denom_1)
+
+        # Higher-order n-grams: store P(c | ctx) only when count >= min_count to stay compact
+        for n in range(2, self.order + 1):
+            ctx_counts = ngram_counts[n - 2]
+            for ng, cnt in ngram_counts[n - 1].items():
+                if cnt < min_count:
+                    continue
+                ctx_cnt = ctx_counts.get(ng[:-1], 0)
+                if ctx_cnt > 0:
+                    self.log_probs[ng] = math.log(cnt / float(ctx_cnt))
+        return self
+
+    def score_char(self, context: str, ch: str) -> float:
+        """Return Stupid-Backoff log P(ch | context)."""
+        ctx = ("^" * (self.order - 1) + context)[-(self.order - 1) :]
+        penalty = 0.0
+        for k in range(self.order - 1, 0, -1):
+            lp = self.log_probs.get(ctx[-k:] + ch)
+            if lp is not None:
+                return penalty + lp
+            penalty += self.backoff_log
+        return penalty + self.log_probs.get(ch, self.unk_log_prob)
+
+    def save(self, path: Path) -> Path:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "order": self.order,
+            "backoff_log": self.backoff_log,
+            "unk_log_prob": self.unk_log_prob,
+            "log_probs": self.log_probs,
+        }
+        path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        return path
+
+    @classmethod
+    def load(cls, path: Path) -> "KhmerCharNGramLM":
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        lm = cls(order=int(payload.get("order", 4)))
+        lm.backoff_log = float(payload.get("backoff_log", math.log(0.4)))
+        lm.unk_log_prob = float(payload.get("unk_log_prob", -10.0))
+        lm.log_probs = {str(k): float(v) for k, v in (payload.get("log_probs") or {}).items()}
+        return lm
 
 
 class KhmerCTCCharset:
@@ -106,12 +186,14 @@ class KhmerCTCCharset:
         log_probs_seq: np.ndarray | torch.Tensor,
         beam_width: int = 10,
         top_k: int = 15,
+        lm: KhmerCharNGramLM | None = None,
+        lm_weight: float = 0.25,
     ) -> str:
-        """Pure-Python CTC Prefix Beam Search for a single sequence of shape (T, C).
+        """Pure-Python CTC Prefix Beam Search with optional Khmer Char n-gram LM rescoring.
 
         Aggregates probability mass over equivalent CTC alignments (e.g. repeated
-        tokens and blank placements), consistently improving Exact Match and CER
-        over greedy argmax decoding with zero external dependencies.
+        tokens and blank placements) and optionally scores new character extensions
+        with a lightweight Khmer character n-gram language model.
         """
         if isinstance(log_probs_seq, torch.Tensor):
             lp = log_probs_seq.detach().cpu().numpy()
@@ -124,6 +206,8 @@ class KhmerCTCCharset:
             return self.decode_greedy(lp.argmax(axis=-1).tolist())
 
         neg_inf = float("-inf")
+        use_lm = lm is not None and lm_weight > 0.0
+        lm_ctx_len = (lm.order - 1) if lm is not None else 0
 
         def _log_add(a: float, b: float) -> float:
             if a == neg_inf:
@@ -133,6 +217,15 @@ class KhmerCTCCharset:
             if a > b:
                 return a + float(np.log1p(np.exp(b - a)))
             return b + float(np.log1p(np.exp(a - b)))
+
+        def _lm_bonus(prefix: tuple[int, ...], c_idx: int) -> float:
+            if not use_lm:
+                return 0.0
+            ch = self.idx_to_char.get(c_idx)
+            if ch is None:
+                return 0.0
+            ctx = "".join(self.idx_to_char.get(i, "") for i in prefix[-lm_ctx_len:])
+            return lm_weight * lm.score_char(ctx, ch)  # type: ignore[union-attr]
 
         # Map prefix tuple -> (log_prob_ending_blank, log_prob_ending_non_blank)
         beams: dict[tuple[int, ...], tuple[float, float]] = {(): (0.0, neg_inf)}
@@ -171,18 +264,20 @@ class KhmerCTCCharset:
                             # Same char after blank extends prefix
                             if p_b != neg_inf:
                                 new_prefix = prefix + (c,)
+                                bonus = _lm_bonus(prefix, c)
                                 nb_ext = next_beams.get(new_prefix)
                                 if nb_ext is None:
-                                    next_beams[new_prefix] = [neg_inf, p_b + p_c]
+                                    next_beams[new_prefix] = [neg_inf, p_b + p_c + bonus]
                                 else:
-                                    nb_ext[1] = _log_add(nb_ext[1], p_b + p_c)
+                                    nb_ext[1] = _log_add(nb_ext[1], p_b + p_c + bonus)
                         else:
                             new_prefix = prefix + (c,)
+                            bonus = _lm_bonus(prefix, c)
                             nb_ext = next_beams.get(new_prefix)
                             if nb_ext is None:
-                                next_beams[new_prefix] = [neg_inf, p_total + p_c]
+                                next_beams[new_prefix] = [neg_inf, p_total + p_c + bonus]
                             else:
-                                nb_ext[1] = _log_add(nb_ext[1], p_total + p_c)
+                                nb_ext[1] = _log_add(nb_ext[1], p_total + p_c + bonus)
 
             # Prune to top beam_width prefixes by total log-probability
             ranked = sorted(
@@ -194,7 +289,12 @@ class KhmerCTCCharset:
 
         best_prefix = max(
             beams.items(),
-            key=lambda kv: _log_add(kv[1][0], kv[1][1]),
+            key=lambda kv: _log_add(kv[1][0], kv[1][1])
+            + (
+                lm_weight * lm.score_char("".join(self.idx_to_char.get(i, "") for i in kv[0][-lm_ctx_len:]), "$")
+                if use_lm and kv[0]
+                else 0.0
+            ),
         )[0]
         out = [self.idx_to_char[idx] for idx in best_prefix if idx in self.idx_to_char]
         return normalize_khmer_text("".join(out))
@@ -204,8 +304,10 @@ class KhmerCTCCharset:
         log_probs: torch.Tensor,
         beam_width: int = 1,
         valid_lengths: Iterable[int] | None = None,
+        lm: KhmerCharNGramLM | None = None,
+        lm_weight: float = 0.25,
     ) -> list[str]:
-        """Decode CTC log_probs of shape (T, B, C) via greedy or prefix beam search."""
+        """Decode CTC log_probs of shape (T, B, C) via greedy or prefix beam search (+ optional LM)."""
         if beam_width <= 1:
             preds = log_probs.argmax(dim=-1).transpose(0, 1).detach().cpu().tolist()  # (B, T)
             if valid_lengths is not None:
@@ -217,10 +319,18 @@ class KhmerCTCCharset:
         if valid_lengths is not None:
             lengths = list(valid_lengths)
             return [
-                self.decode_beam_search(lp_np[i, : max(1, int(lengths[i]))], beam_width=beam_width)
+                self.decode_beam_search(
+                    lp_np[i, : max(1, int(lengths[i]))],
+                    beam_width=beam_width,
+                    lm=lm,
+                    lm_weight=lm_weight,
+                )
                 for i in range(lp_np.shape[0])
             ]
-        return [self.decode_beam_search(lp_np[i], beam_width=beam_width) for i in range(lp_np.shape[0])]
+        return [
+            self.decode_beam_search(lp_np[i], beam_width=beam_width, lm=lm, lm_weight=lm_weight)
+            for i in range(lp_np.shape[0])
+        ]
 
     def to_string(self) -> str:
         return "".join(self.chars)
@@ -298,6 +408,8 @@ class CRNNConfig:
     dropout: float = 0.25
     in_channels: int = 3
     backbone: str = "resnet_se"  # "resnet_se" (recommended) or "vgg" (legacy)
+    spec_augment: bool = False  # Training-only time/channel feature masking (no extra params)
+    vertical_collapse: str = "attn"  # "attn" (default/legacy) or "conv4" (preserves 4 Khmer vertical zones)
 
 
 class _SEBlock(nn.Module):
@@ -384,6 +496,7 @@ class KhmerCRNN(nn.Module):
                 nn.ReLU(inplace=True),
             )
             self.vertical_attn: nn.Module | None = None
+            self.vertical_conv: nn.Module | None = None
             self.feat_drop: nn.Module = nn.Identity()
             self.rnn_norm: nn.Module = nn.Identity()
             self.head_drop: nn.Module = nn.Identity()
@@ -413,8 +526,18 @@ class KhmerCRNN(nn.Module):
                 nn.BatchNorm2d(512),
                 nn.SiLU(inplace=True),
             )
-            # Learned vertical attention pooling (ONNX-safe, works for H=48, H=64, etc.)
-            self.vertical_attn = nn.Conv2d(512, 1, kernel_size=1)
+            # Vertical collapse: "conv4" preserves the 4 Khmer vertical zones (above-vowel,
+            # consonant, 1st coeng, 2nd coeng/below-vowel) instead of averaging height.
+            if self.config.vertical_collapse == "conv4":
+                self.vertical_conv = nn.Sequential(
+                    nn.Conv2d(512, 512, kernel_size=(4, 1), stride=1, padding=0, bias=False),
+                    nn.BatchNorm2d(512),
+                    nn.SiLU(inplace=True),
+                )
+                self.vertical_attn = None
+            else:
+                self.vertical_conv = None
+                self.vertical_attn = nn.Conv2d(512, 1, kernel_size=1)
             self.feat_drop = nn.Dropout(p=self.config.dropout * 0.6)
             self.rnn_norm = nn.LayerNorm(self.config.hidden_size * 2)
             self.head_drop = nn.Dropout(p=self.config.dropout)
@@ -428,17 +551,44 @@ class KhmerCRNN(nn.Module):
         )
         self.classifier = nn.Linear(self.config.hidden_size * 2, self.vocab_size)
 
+    def _apply_spec_augment(self, seq: torch.Tensor) -> torch.Tensor:
+        """Training-only SpecAugment (time + channel masking) on (T, B, C) CNN features."""
+        t_len, batch_size, channels = seq.shape
+        if t_len < 8 or channels < 16:
+            return seq
+        out = seq.clone()
+        max_t_mask = max(2, min(8, t_len // 16))
+        max_c_mask = max(8, min(48, channels // 10))
+        for b in range(batch_size):
+            # 2 short random time masks
+            for _ in range(2):
+                tw = int(torch.randint(1, max_t_mask + 1, (1,), device=seq.device).item())
+                t0 = int(torch.randint(0, max(1, t_len - tw + 1), (1,), device=seq.device).item())
+                out[t0 : t0 + tw, b, :] = 0.0
+            # 1 random channel mask
+            cw = int(torch.randint(1, max_c_mask + 1, (1,), device=seq.device).item())
+            c0 = int(torch.randint(0, max(1, channels - cw + 1), (1,), device=seq.device).item())
+            out[:, b, c0 : c0 + cw] = 0.0
+        return out
+
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """Return CTC log-probabilities of shape (T, B, vocab_size)."""
         feat = self.cnn(x)  # (B, 512, H', W')
-        if self.vertical_attn is not None and feat.size(2) > 1:
+        if self.vertical_conv is not None:
+            if feat.size(2) != 4:
+                feat = F.adaptive_avg_pool2d(feat, (4, feat.size(3)))
+            feat = self.vertical_conv(feat).squeeze(2)  # (B, 512, W')
+        elif self.vertical_attn is not None and feat.size(2) > 1:
             attn_w = F.softmax(self.vertical_attn(feat), dim=2)  # (B, 1, H', W')
             feat = (feat * attn_w).sum(dim=2)  # (B, 512, W')
         elif feat.size(2) != 1:
             feat = feat.mean(dim=2)
         else:
             feat = feat.squeeze(2)  # (B, 512, T)
-        seq = self.feat_drop(feat.permute(2, 0, 1))  # (T, B, 512)
+        seq = feat.permute(2, 0, 1)  # (T, B, 512)
+        if self.training and self.config.spec_augment:
+            seq = self._apply_spec_augment(seq)
+        seq = self.feat_drop(seq)
         rnn_out, _ = self.rnn(seq)  # (T, B, 2*hidden)
         rnn_out = self.head_drop(self.rnn_norm(rnn_out))
         logits = self.classifier(rnn_out)  # (T, B, vocab_size)
@@ -463,6 +613,7 @@ def save_crnn_checkpoint(
             "dropout": model.config.dropout,
             "in_channels": model.config.in_channels,
             "backbone": model.config.backbone,
+            "vertical_collapse": model.config.vertical_collapse,
         },
         "meta": extra_meta or {},
     }
@@ -477,9 +628,11 @@ def load_crnn_checkpoint(
     ckpt = torch.load(str(path), map_location=device, weights_only=False)
     charset = KhmerCTCCharset(ckpt["charset"])
     raw_cfg = dict(ckpt["config"])
-    # Backwards compatibility with older grayscale VGG checkpoints
+    # Backwards compatibility with older checkpoints
     raw_cfg.setdefault("in_channels", 1)
     raw_cfg.setdefault("backbone", "vgg")
+    raw_cfg.setdefault("spec_augment", False)
+    raw_cfg.setdefault("vertical_collapse", "attn")
     cfg = CRNNConfig(**raw_cfg)
     model = KhmerCRNN(vocab_size=charset.vocab_size, config=cfg)
     model.load_state_dict(ckpt["model_state"])

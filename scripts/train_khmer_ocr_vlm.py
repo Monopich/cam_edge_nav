@@ -211,11 +211,12 @@ def main() -> None:
     ap.add_argument("--split", default="train", help="Hugging Face split name")
     ap.add_argument("--local-dir", default="", help="Optional local OCR dir")
     ap.add_argument("--max-samples", type=int, default=0, help="Optional cap on total samples (0 = all)")
-    ap.add_argument("--epochs", type=int, default=3, help="LoRA fine-tuning epochs (3-5 recommended)")
+    ap.add_argument("--epochs", type=int, default=5, help="LoRA fine-tuning epochs (5-8 recommended for KhmerST)")
     ap.add_argument("--grad-accum", type=int, default=16, help="Gradient accumulation steps (batch_size=1)")
-    ap.add_argument("--lr", type=float, default=2e-4, help="AdamW learning rate")
-    ap.add_argument("--lora-r", type=int, default=16, help="LoRA rank")
-    ap.add_argument("--max-side", type=int, default=384, help="Max image side in pixels")
+    ap.add_argument("--lr", type=float, default=2e-4, help="Peak AdamW learning rate with cosine decay")
+    ap.add_argument("--lora-r", type=int, default=32, help="LoRA rank (32 recommended for Khmer script adaptation)")
+    ap.add_argument("--max-side", type=int, default=672, help="Max image side in pixels (672 keeps wide Khmer signs sharp)")
+    ap.add_argument("--init-adapter", default="", help="Optional Stage-1 LoRA adapter directory to continue fine-tuning from")
     ap.add_argument("--val-ratio", type=float, default=0.1)
     ap.add_argument("--test-ratio", type=float, default=0.1)
     ap.add_argument("--max-val-eval", type=int, default=120, help="Max val samples per epoch (0 = all)")
@@ -253,8 +254,12 @@ def main() -> None:
     print(f"[INFO] Split -> train={len(train_recs)} | val={len(val_recs)} | test={len(test_recs)}")
 
     try:
-        from peft import LoraConfig, get_peft_model
-        from transformers import AutoProcessor, Qwen2_5_VLForConditionalGeneration
+        from peft import LoraConfig, PeftModel, get_peft_model
+        from transformers import (
+            AutoProcessor,
+            Qwen2_5_VLForConditionalGeneration,
+            get_cosine_schedule_with_warmup,
+        )
     except ImportError as exc:
         raise RuntimeError(
             "Install required packages: pip install -U 'transformers>=4.49.0' peft accelerate qwen-vl-utils"
@@ -264,30 +269,44 @@ def main() -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
     best_dir = out_dir / "best_qwen_vl_ocr"
 
-    print(f"[INFO] Loading {args.model_name} (FP16 + LoRA r={args.lora_r})...")
+    use_bf16 = torch.cuda.is_bf16_supported()
+    dtype = torch.bfloat16 if use_bf16 else torch.float16
+    dtype_name = "BF16" if use_bf16 else "FP16"
+    max_pixels = max(28 * 28 * 256, min(28 * 28 * 768, int((args.max_side * args.max_side) * 0.65)))
+    print(f"[INFO] Loading {args.model_name} ({dtype_name} + LoRA r={args.lora_r}, max_side={args.max_side})...")
     processor = AutoProcessor.from_pretrained(
         args.model_name,
         min_pixels=28 * 28 * 4,
-        max_pixels=28 * 28 * 256,
+        max_pixels=max_pixels,
     )
     base_model = Qwen2_5_VLForConditionalGeneration.from_pretrained(
         args.model_name,
-        torch_dtype=torch.float16,
+        torch_dtype=dtype,
         device_map="auto",
     )
     base_model.config.use_cache = False
     base_model.gradient_checkpointing_enable()
     base_model.enable_input_require_grads()
 
-    lora_cfg = LoraConfig(
-        r=args.lora_r,
-        lora_alpha=args.lora_r * 2,
-        lora_dropout=0.05,
-        bias="none",
-        task_type="CAUSAL_LM",
-        target_modules=["q_proj", "k_proj", "v_proj", "o_proj"],
-    )
-    model = get_peft_model(base_model, lora_cfg)
+    if args.init_adapter:
+        init_dir = Path(args.init_adapter)
+        if not init_dir.is_dir():
+            raise FileNotFoundError(f"Stage-1 LoRA adapter not found: {init_dir}")
+        print(f"[INFO] Resuming LoRA adapter from Stage 1: {init_dir}")
+        model = PeftModel.from_pretrained(base_model, str(init_dir), is_trainable=True)
+    else:
+        lora_cfg = LoraConfig(
+            r=args.lora_r,
+            lora_alpha=args.lora_r * 2,
+            lora_dropout=0.05,
+            bias="none",
+            task_type="CAUSAL_LM",
+            target_modules=[
+                "q_proj", "k_proj", "v_proj", "o_proj",
+                "gate_proj", "up_proj", "down_proj",
+            ],
+        )
+        model = get_peft_model(base_model, lora_cfg)
     model.print_trainable_parameters()
 
     zero_shot_metrics = None
@@ -302,6 +321,13 @@ def main() -> None:
         )
 
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=0.01)
+    steps_per_epoch = max(1, (len(train_recs) + args.grad_accum - 1) // args.grad_accum)
+    total_steps = max(1, steps_per_epoch * args.epochs)
+    scheduler = get_cosine_schedule_with_warmup(
+        optimizer,
+        num_warmup_steps=max(1, int(total_steps * 0.05)),
+        num_training_steps=total_steps,
+    )
     best_val_cer = float("inf")
     history: list[dict[str, Any]] = []
     rng = random.Random(args.seed)
@@ -331,6 +357,7 @@ def main() -> None:
             if idx % args.grad_accum == 0 or idx == len(order):
                 torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
                 optimizer.step()
+                scheduler.step()
                 optimizer.zero_grad(set_to_none=True)
 
             if idx % 200 == 0:
@@ -368,8 +395,10 @@ def main() -> None:
             model.save_pretrained(str(best_dir))
             processor.save_pretrained(str(best_dir))
 
-    # Final held-out test evaluation
-    print("[INFO] Evaluating best LoRA checkpoint on full held-out test split...")
+    # Final held-out test evaluation (reload best LoRA adapter)
+    print(f"[INFO] Evaluating best LoRA checkpoint ({best_dir}) on full held-out test split...")
+    if best_dir.is_dir():
+        model = PeftModel.from_pretrained(base_model, str(best_dir), is_trainable=False)
     model.config.use_cache = True
     test_metrics, test_samples = evaluate_vlm_ocr(
         model, processor, test_recs, device, max_side=args.max_side, max_eval=0

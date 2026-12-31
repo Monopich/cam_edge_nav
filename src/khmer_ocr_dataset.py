@@ -71,12 +71,36 @@ BUILTIN_KHMER_LEXICON: tuple[str, ...] = (
 )
 
 
+_KHMER_ABOVE_VOWELS = "\u17b7\u17b8\u17b9\u17ba"
+_KHMER_RE_U_BEFORE_ABOVE_S1 = re.compile(rf"([កខចឆដឋណតថផសហឡអ])\u17bb([{_KHMER_ABOVE_VOWELS}])")
+_KHMER_RE_U_BEFORE_ABOVE_S2 = re.compile(rf"([ងញនមយរលវប])\u17bb([{_KHMER_ABOVE_VOWELS}])")
+_KHMER_RE_VOWEL_BEFORE_SHIFTER = re.compile(r"([\u17b6-\u17c5])([\u17c9\u17ca])")
+
+
 def normalize_khmer_text(text: str) -> str:
-    """Normalize Unicode NFC, strip zero-width spaces, and collapse whitespace."""
+    """Normalize Unicode NFC, canonicalize Khmer visual-equivalent sequences, and clean whitespace."""
     if not text:
         return ""
     norm = unicodedata.normalize("NFC", str(text))
-    norm = norm.replace("\u200b", "").replace("\ufeff", "")
+    # Strip invisible zero-width formatting characters
+    norm = (
+        norm.replace("\u200b", "")
+        .replace("\u200c", "")
+        .replace("\u200d", "")
+        .replace("\ufeff", "")
+    )
+    # Canonicalize split Khmer vowels into standard single codepoints
+    norm = norm.replace("\u17c1\u17b8", "\u17be")  # េ + ី -> ើ
+    norm = norm.replace("\u17c1\u17b6", "\u17c4")  # េ + ា -> ោ
+    # Fix reversed sign/vowel pairs (canonical order: vowel before ំ/ះ, shifter before vowel)
+    norm = norm.replace("\u17c6\u17b6", "\u17b6\u17c6")
+    norm = norm.replace("\u17c6\u17bb", "\u17bb\u17c6")
+    norm = norm.replace("\u17c7\u17bb", "\u17bb\u17c7")
+    norm = norm.replace("\u17c7\u17c1", "\u17c1\u17c7")
+    norm = _KHMER_RE_VOWEL_BEFORE_SHIFTER.sub(r"\2\1", norm)
+    # Canonicalize visually identical ុ + above-vowel (e.g. អុី -> អ៊ី, បុី -> ប៉ី)
+    norm = _KHMER_RE_U_BEFORE_ABOVE_S1.sub("\\1\u17ca\\2", norm)
+    norm = _KHMER_RE_U_BEFORE_ABOVE_S2.sub("\\1\u17c9\\2", norm)
     return re.sub(r"\s+", " ", norm).strip()
 
 
